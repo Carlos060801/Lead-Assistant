@@ -1,0 +1,10 @@
+{
+  "contact_id": "TEST_CONTACT_002",
+  "first_name": "Pedro",
+  "last_name": "Prueba",
+  "email": "pedro.prueba@ejemplo.com",
+  "phone": "+573000000002",
+  "servicio": "Página web",
+  "presupuesto": "Menos de 1 millón",
+  "mensaje": "Solo estoy mirando precios, tal vez el otro año."
+}

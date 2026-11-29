@@ -1,0 +1,10 @@
+{
+  "contact_id": "TEST_CONTACT_001",
+  "first_name": "Laura",
+  "last_name": "Prueba",
+  "email": "laura.prueba@ejemplo.com",
+  "phone": "+573000000001",
+  "servicio": "Automatización con IA",
+  "presupuesto": "Más de 10 millones",
+  "mensaje": "Necesitamos automatizar la atención de clientes por WhatsApp este mes, ¿pueden enviarme una cotización?"
+}
