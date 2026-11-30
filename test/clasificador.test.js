@@ -7,16 +7,8 @@ const http = require('node:http');
 
 const leadCaliente = require('../ejemplos/lead-caliente.json');
 const leadFrio = require('../ejemplos/lead-frio.json');
+const leadTibio = require('../ejemplos/lead-tibio.json');
 const { clasificarLead, clasificarPorReglas, normalizar } = require('../src/clasificador');
-
-// Lead tibio ficticio: presupuesto medio, sin urgencia ni desinterés
-const leadTibio = {
-  contact_id: 'TEST_CONTACT_003',
-  first_name: 'Ana',
-  servicio: 'App móvil',
-  presupuesto: '1 a 10 millones',
-  mensaje: 'Quisiera saber cómo trabajan para una app.',
-};
 
 // Comprueba la forma del resultado que espera el resto del proyecto
 function verificarForma(resultado) {
@@ -55,10 +47,13 @@ describe('clasificador por reglas', () => {
     assert.match(r.motivo, /poco interés/);
   });
 
-  test('un lead con presupuesto medio y sin señales es tibio', () => {
+  test('ejemplos/lead-tibio.json es tibio (presupuesto medio, sin urgencia ni desinterés)', () => {
     const r = clasificarPorReglas(leadTibio);
     verificarForma(r);
     assert.equal(r.categoria, 'tibio');
+    assert.match(r.motivo, /presupuesto medio/);
+    assert.doesNotMatch(r.motivo, /urgencia|poco interés/);
+    assert.match(r.respuesta_sugerida, /Sofía/);
   });
 
   test('la respuesta sugerida saluda al lead por su nombre y menciona el servicio', () => {

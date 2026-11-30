@@ -74,6 +74,9 @@ curl -X POST http://localhost:3000/webhook/lead \
   -H "Content-Type: application/json" \
   -d @ejemplos/lead-caliente.json
 
+# Lead tibio de ejemplo
+curl -X POST http://localhost:3000/webhook/lead \n  -H "Content-Type: application/json" \n  -d @ejemplos/lead-tibio.json
+
 # Lead frío de ejemplo
 curl -X POST http://localhost:3000/webhook/lead \
   -H "Content-Type: application/json" \
