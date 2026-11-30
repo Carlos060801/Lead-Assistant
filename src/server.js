@@ -3,9 +3,10 @@
 require('dotenv').config();
 
 const express = require('express');
+const { clasificarLead } = require('./clasificador');
+const ghl = require('./ghl');
 
 const PORT = Number(process.env.PORT) || 3000;
-const DRY_RUN = process.env.DRY_RUN === 'true';
 
 // Enmascara un email para los logs: "laura.prueba@ejemplo.com" -> "la***@ejemplo.com"
 function enmascararEmail(email) {
@@ -30,10 +31,51 @@ function validarLead(body) {
 
 // GET /salud: comprobación rápida de que el servidor está vivo
 function salud(req, res) {
-  res.json({ ok: true, dry_run: DRY_RUN });
+  res.json({ ok: true, dry_run: ghl.esDryRun() });
 }
 
-// POST /webhook/lead: recibe el lead desde GHL
+// Ejecuta un paso de GHL; si falla, registra el error y devuelve false sin lanzar
+async function pasoGhl(nombre, accion) {
+  try {
+    await accion();
+    return true;
+  } catch (error) {
+    console.error(`[ghl] Falló "${nombre}": ${error.message}`);
+    return false;
+  }
+}
+
+// Clasifica el lead y deja la etiqueta y la nota en el contacto de GHL
+async function procesarLead(lead) {
+  const inicio = Date.now();
+  const clasificacion = await clasificarLead(lead);
+  console.log(
+    `[webhook] ${lead.contact_id} clasificado como ${clasificacion.categoria} ` +
+      `(${clasificacion.fuente}, ${Date.now() - inicio} ms)`
+  );
+
+  const etiqueta = ghl.etiquetaPara(clasificacion.categoria);
+  const etiquetaOk = await pasoGhl('etiqueta', () => ghl.agregarEtiqueta(lead.contact_id, etiqueta));
+  const notaOk = await pasoGhl('nota', () => ghl.agregarNota(lead.contact_id, ghl.textoNota(clasificacion)));
+
+  console.log(
+    `[webhook] ${lead.contact_id} terminado en ${Date.now() - inicio} ms ` +
+      `(etiqueta: ${etiquetaOk ? 'ok' : 'falló'}, nota: ${notaOk ? 'ok' : 'falló'})`
+  );
+  return { clasificacion, etiqueta, ghl: { etiqueta: etiquetaOk, nota: notaOk } };
+}
+
+// Lanza el procesamiento sin esperarlo. Cualquier error queda registrado
+// y nunca se convierte en un rechazo de promesa sin manejar.
+function procesarEnSegundoPlano(lead) {
+  return procesarLead(lead).catch((error) => {
+    console.error(`[webhook] Error procesando ${lead.contact_id}: ${error.message}`);
+  });
+}
+
+// POST /webhook/lead: recibe el lead desde GHL.
+// Si el body es válido responde 200 de inmediato y procesa el lead después,
+// así GHL no corta por tiempo ni reintenta aunque Claude o GHL tarden o fallen.
 function recibirLead(req, res) {
   const error = validarLead(req.body);
   if (error) {
@@ -47,8 +89,8 @@ function recibirLead(req, res) {
       `email=${enmascararEmail(email)} tel=${enmascararTelefono(phone)}`
   );
 
-  // Aquí se conectarán el clasificador (src/clasificador.js) y GHL (src/ghl.js).
-  return res.status(200).json({ ok: true, contact_id });
+  res.status(200).json({ ok: true, recibido: true, contact_id, dry_run: ghl.esDryRun() });
+  procesarEnSegundoPlano(req.body);
 }
 
 // Responde 400 si el JSON viene mal formado, en vez de un error 500
@@ -73,7 +115,7 @@ function crearApp() {
 // Solo escucha si se ejecuta directamente (permite importar la app en pruebas)
 if (require.main === module) {
   crearApp().listen(PORT, () => {
-    console.log(`Lead Assistant escuchando en http://localhost:${PORT} (DRY_RUN=${DRY_RUN})`);
+    console.log(`Lead Assistant escuchando en http://localhost:${PORT} (DRY_RUN=${ghl.esDryRun()})`);
   });
 }
 
