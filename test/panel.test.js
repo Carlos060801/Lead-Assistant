@@ -111,7 +111,9 @@ describe('GET /', () => {
 
   test('no carga librerías ni archivos externos y se adapta al celular', async () => {
     const html = await leerPanel();
-    assert.doesNotMatch(html, /<link\b|<script\b|@import|src="http|href="http/i);
+    // Solo se permite un <script> en línea propio, nunca uno con src
+    assert.doesNotMatch(html, /<link\b|<script\b[^>]*\bsrc=|@import|src="http|href="http/i);
+    assert.equal(html.match(/<script\b/g).length, 1);
     assert.match(html, /name="viewport"/);
     assert.match(html, /@media \(max-width: 720px\)/);
     assert.match(html, /tbody tr:nth-child\(even\)/);
@@ -144,7 +146,7 @@ describe('GET /', () => {
     await esperarProcesados();
 
     const html = await leerPanel();
-    const ids = [...html.matchAll(/TEST_PANEL_\d+/g)].map((m) => m[0]);
+    const ids = [...html.matchAll(/data-contact-id="(TEST_PANEL_\d+)"/g)].map((m) => m[1]);
     assert.equal(ids.length, panel.MAX_LEADS);
     assert.equal(ids[0], 'TEST_PANEL_12');
     assert.equal(ids.at(-1), 'TEST_PANEL_03');
@@ -167,5 +169,119 @@ describe('GET /', () => {
     assert.equal(respuesta.status, 400);
     const html = await leerPanel();
     assert.match(html, /Todavía no ha llegado ningún lead/);
+  });
+});
+
+describe('Formulario "Registrar lead de prueba"', () => {
+  // Campos como los envía el formulario del panel (datos ficticios)
+  const camposCaliente = {
+    nombre: 'Marta',
+    email: 'marta.prueba@ejemplo.com',
+    telefono: '+573000000009',
+    servicio: 'Ciberseguridad',
+    presupuesto: 'Más de 10 millones',
+    mensaje: 'Necesitamos una cotización urgente esta semana.',
+  };
+
+  function enviarFormulario(campos) {
+    return fetch(`${base}/panel/lead-prueba`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(campos),
+    });
+  }
+
+  test('la página tiene el formulario con las opciones de GHL y ya no se recarga sola', async () => {
+    const html = await leerPanel();
+    assert.match(html, /Registrar lead de prueba/);
+    assert.match(html, /<form id="form-prueba"/);
+    for (const campo of ['nombre', 'email', 'telefono', 'servicio', 'presupuesto', 'mensaje']) {
+      assert.match(html, new RegExp(`name="${campo}"`), `falta el campo ${campo}`);
+    }
+    for (const opcion of [...panel.SERVICIOS, ...panel.PRESUPUESTOS]) {
+      assert.ok(html.includes(`<option value="${opcion}">`), `falta la opción ${opcion}`);
+    }
+    // Una recarga automática borraría lo que se está escribiendo
+    assert.doesNotMatch(html, /http-equiv="refresh"/);
+  });
+
+  test('registra el lead con un contact_id de prueba y devuelve la tabla actualizada', async () => {
+    const respuesta = await enviarFormulario(camposCaliente);
+    assert.equal(respuesta.status, 200);
+    const datos = await respuesta.json();
+
+    assert.equal(datos.ok, true);
+    assert.match(datos.contact_id, /^TEST_UI_[A-Z0-9]+$/);
+    assert.equal(datos.categoria, 'caliente');
+    assert.equal(datos.estado, 'listo');
+
+    // La fila nueva viene en los fragmentos, para mostrarla sin recargar
+    assert.ok(datos.fragmentos.filas.includes(`data-contact-id="${datos.contact_id}"`));
+    assert.match(datos.fragmentos.filas, /badge-caliente/);
+    assert.match(datos.fragmentos.filas, /¡Hola Marta!/);
+    assert.equal(valorTarjeta(datos.fragmentos.tarjetas, 'Calientes'), 1);
+  });
+
+  test('pasa por el mismo flujo del webhook (panel y etiqueta/nota en GHL)', async () => {
+    const datos = await (await enviarFormulario(camposCaliente)).json();
+    const [registro] = panel.leadsRecientes();
+    assert.equal(registro.contact_id, datos.contact_id);
+    assert.equal(registro.fuente, 'reglas');
+    assert.deepEqual(registro.ghl, { etiqueta: true, nota: true });
+  });
+
+  test('enmascara el email y el teléfono escritos en el formulario', async () => {
+    const datos = await (await enviarFormulario(camposCaliente)).json();
+    const todo = JSON.stringify(datos) + JSON.stringify(panel.leadsRecientes()) + (await leerPanel());
+    assert.ok(!todo.includes(camposCaliente.email), 'no debe aparecer el email completo');
+    assert.ok(!todo.includes(camposCaliente.telefono), 'no debe aparecer el teléfono completo');
+    assert.match(datos.fragmentos.filas, /ma\*\*\*@ejemplo\.com · \*\*\*0009/);
+  });
+
+  test('cada lead de prueba recibe un contact_id distinto', async () => {
+    const ids = new Set();
+    for (let i = 0; i < 5; i++) ids.add((await (await enviarFormulario(camposCaliente)).json()).contact_id);
+    assert.equal(ids.size, 5);
+  });
+
+  test('rechaza campos inválidos con 400 y un mensaje, sin registrar nada', async () => {
+    const casos = [
+      [{ ...camposCaliente, nombre: '  ' }, /nombre/],
+      [{ ...camposCaliente, mensaje: '' }, /mensaje/],
+      [{ ...camposCaliente, servicio: 'Otro' }, /servicio/],
+      [{ ...camposCaliente, presupuesto: 'Infinito' }, /presupuesto/],
+      [{ ...camposCaliente, email: 'no-es-email' }, /email/],
+      [{ ...camposCaliente, telefono: 'abc' }, /teléfono/],
+      [{ ...camposCaliente, mensaje: 'x'.repeat(1001) }, /largo/],
+    ];
+    for (const [campos, mensaje] of casos) {
+      const respuesta = await enviarFormulario(campos);
+      assert.equal(respuesta.status, 400);
+      assert.match((await respuesta.json()).error, mensaje);
+    }
+    assert.equal(panel.leadsRecientes().length, 0);
+  });
+
+  test('email y teléfono son opcionales', async () => {
+    const respuesta = await enviarFormulario({ ...camposCaliente, email: '', telefono: '' });
+    assert.equal(respuesta.status, 200);
+  });
+
+  test('escapa el HTML escrito en el formulario', async () => {
+    const datos = await (await enviarFormulario({ ...camposCaliente, nombre: '<img src=x onerror=alert(1)>' })).json();
+    assert.ok(!datos.fragmentos.filas.includes('<img'));
+    assert.match(datos.fragmentos.filas, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  });
+
+  test('GET /panel/datos devuelve tarjetas, estado y tabla para refrescar sin recargar', async () => {
+    await enviarLead(leadFrio);
+    await esperarProcesados();
+    const respuesta = await fetch(`${base}/panel/datos`);
+    assert.equal(respuesta.status, 200);
+    const f = await respuesta.json();
+    assert.deepEqual(Object.keys(f).sort(), ['chips', 'filas', 'tarjetas']);
+    assert.equal(valorTarjeta(f.tarjetas, 'Fríos'), 1);
+    assert.match(f.filas, /TEST_CONTACT_002/);
+    assert.match(f.chips, /DRY_RUN/);
   });
 });

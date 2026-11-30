@@ -1,7 +1,7 @@
 // Panel web en GET /: estado del servidor y últimos leads recibidos.
 // Los leads se guardan solo en memoria (se pierden al reiniciar) y ya enmascarados:
 // aquí nunca llega el email ni el teléfono completos.
-// Todo el HTML y el CSS están en este archivo, sin librerías externas.
+// Todo el HTML, el CSS y el JavaScript están en este archivo, sin librerías externas.
 
 const MAX_LEADS = 10;
 const CATEGORIAS = ['caliente', 'tibio', 'frio'];
@@ -66,6 +66,60 @@ function reiniciar() {
 }
 
 // ---------------------------------------------------------------------------
+// Formulario "Registrar lead de prueba"
+// ---------------------------------------------------------------------------
+
+// Mismas opciones que los desplegables del formulario de GHL
+const SERVICIOS = ['Página web', 'App móvil', 'Automatización con IA', 'Ciberseguridad'];
+const PRESUPUESTOS = ['Menos de 1 millón', '1 a 10 millones', 'Más de 10 millones'];
+
+const LIMITES = { nombre: 60, email: 120, telefono: 20, mensaje: 1000 };
+
+function textoLimpio(valor) {
+  return typeof valor === 'string' ? valor.trim() : '';
+}
+
+// contact_id de prueba, fácil de reconocer: TEST_UI_<fecha><aleatorio>
+function generarContactIdPrueba() {
+  const aleatorio = Math.random().toString(36).slice(2, 6);
+  return `TEST_UI_${Date.now().toString(36)}${aleatorio}`.toUpperCase();
+}
+
+// Valida los campos del formulario y arma un lead con la misma forma que manda GHL.
+// Devuelve { lead } si todo está bien o { error } con un mensaje para mostrar.
+function crearLeadPrueba(campos) {
+  const datos = campos && typeof campos === 'object' ? campos : {};
+  const nombre = textoLimpio(datos.nombre);
+  const email = textoLimpio(datos.email);
+  const telefono = textoLimpio(datos.telefono);
+  const servicio = textoLimpio(datos.servicio);
+  const presupuesto = textoLimpio(datos.presupuesto);
+  const mensaje = textoLimpio(datos.mensaje);
+
+  if (!nombre) return { error: 'Escribe el nombre.' };
+  if (!mensaje) return { error: 'Escribe el mensaje.' };
+  for (const [campo, valor] of Object.entries({ nombre, email, telefono, mensaje })) {
+    if (valor.length > LIMITES[campo]) return { error: `El campo ${campo} es demasiado largo (máximo ${LIMITES[campo]}).` };
+  }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: 'El email no es válido.' };
+  if (telefono && !/^\+?[\d\s-]{7,20}$/.test(telefono)) return { error: 'El teléfono no es válido.' };
+  if (!SERVICIOS.includes(servicio)) return { error: 'Elige un servicio de la lista.' };
+  if (!PRESUPUESTOS.includes(presupuesto)) return { error: 'Elige un presupuesto de la lista.' };
+
+  return {
+    lead: {
+      contact_id: generarContactIdPrueba(),
+      first_name: nombre,
+      email,
+      phone: telefono,
+      servicio,
+      presupuesto,
+      mensaje,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Formato
 // ---------------------------------------------------------------------------
 
@@ -120,7 +174,7 @@ function estadoGhl(lead, dryRun) {
 function filaLead(lead, dryRun) {
   const fuente = lead.fuente ? `<span class="muted small">${escapar(lead.fuente)}</span>` : '';
   return `
-          <tr>
+          <tr data-contact-id="${escapar(lead.contact_id)}">
             <td data-label="Recibido" class="nowrap">${escapar(formatoHora(lead.recibido))}</td>
             <td data-label="Contacto">
               <div class="nombre">${escapar(lead.nombre || '(sin nombre)')}</div>
@@ -170,6 +224,125 @@ function chipsEstado({ dryRun, usaClaude, tieneTokenGhl }) {
     chip('Clasificador', usaClaude ? 'Claude' : 'Reglas'),
   ].join('');
 }
+
+function filasTabla(dryRun) {
+  return recientes.length
+    ? recientes.map((lead) => filaLead(lead, dryRun)).join('')
+    : '<tr><td colspan="6" class="vacio">Todavía no ha llegado ningún lead.</td></tr>';
+}
+
+// Partes de la página que cambian. La página las pide cada 10 s y al registrar
+// un lead de prueba, y las reemplaza sin recargar. Todo va ya escapado.
+function fragmentos(estado) {
+  return {
+    tarjetas: tarjetas(),
+    chips: chipsEstado(estado),
+    filas: filasTabla(estado.dryRun),
+  };
+}
+
+function opciones(lista) {
+  return lista.map((valor) => `<option value="${escapar(valor)}">${escapar(valor)}</option>`).join('');
+}
+
+// Formulario con el mismo diseño oscuro. Las opciones coinciden con las de GHL.
+function formularioPrueba() {
+  return `
+    <section class="panel formulario" aria-labelledby="titulo-form">
+      <div class="panel-titulo">
+        <h2 id="titulo-form">Registrar lead de prueba</h2>
+        <span class="muted small">Usa el mismo flujo del webhook con un contact_id de prueba</span>
+      </div>
+      <form id="form-prueba" class="form-grid" novalidate>
+        <label>Nombre
+          <input name="nombre" required maxlength="${LIMITES.nombre}" autocomplete="off" placeholder="Ej.: Nombre Prueba">
+        </label>
+        <label>Email
+          <input name="email" type="email" maxlength="${LIMITES.email}" autocomplete="off" placeholder="nombre@ejemplo.com">
+        </label>
+        <label>Teléfono
+          <input name="telefono" type="tel" maxlength="${LIMITES.telefono}" autocomplete="off" placeholder="+573000000000">
+        </label>
+        <label>Servicio
+          <select name="servicio" required>
+            <option value="" disabled selected>Elige un servicio</option>${opciones(SERVICIOS)}
+          </select>
+        </label>
+        <label>Presupuesto
+          <select name="presupuesto" required>
+            <option value="" disabled selected>Elige un presupuesto</option>${opciones(PRESUPUESTOS)}
+          </select>
+        </label>
+        <label class="ancho">Mensaje
+          <textarea name="mensaje" required rows="3" maxlength="${LIMITES.mensaje}"
+            placeholder="Ej.: Necesitamos una cotización para este mes."></textarea>
+        </label>
+        <div class="acciones ancho">
+          <button type="submit" id="boton-prueba">Registrar lead</button>
+          <p id="resultado-prueba" class="resultado" role="status" aria-live="polite"></p>
+        </div>
+      </form>
+    </section>`;
+}
+
+// JavaScript en línea (sin librerías). Solo inserta HTML que generó el servidor;
+// los mensajes de error se ponen con textContent.
+const SCRIPT = `
+    (function () {
+      var form = document.getElementById('form-prueba');
+      var boton = document.getElementById('boton-prueba');
+      var resultado = document.getElementById('resultado-prueba');
+      var ocupado = false;
+
+      function aplicar(f) {
+        document.getElementById('tarjetas').innerHTML = f.tarjetas;
+        document.getElementById('chips').innerHTML = f.chips;
+        document.getElementById('filas').innerHTML = f.filas;
+      }
+
+      function mostrar(texto, clase) {
+        resultado.textContent = texto;
+        resultado.className = 'resultado ' + (clase || '');
+      }
+
+      // Refresca tarjetas y tabla cada 10 s sin recargar (no borra lo que escribes)
+      function refrescar() {
+        if (ocupado) return;
+        fetch('/panel/datos', { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (f) { if (f) aplicar(f); })
+          .catch(function () {});
+      }
+      setInterval(refrescar, 10000);
+
+      form.addEventListener('submit', function (evento) {
+        evento.preventDefault();
+        if (ocupado) return;
+        ocupado = true;
+        boton.disabled = true;
+        mostrar('Clasificando…', 'pendiente');
+
+        var datos = Object.fromEntries(new FormData(form));
+        fetch('/panel/lead-prueba', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(datos)
+        })
+          .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+          .then(function (res) {
+            if (!res.ok) { mostrar(res.j.error || 'No se pudo registrar el lead.', 'error'); return; }
+            aplicar(res.j.fragmentos);
+            var fila = document.querySelector('#filas tr[data-contact-id="' + res.j.contact_id + '"]');
+            if (fila) fila.classList.add('nueva');
+            mostrar(res.j.categoria
+              ? 'Registrado ' + res.j.contact_id + ' como ' + res.j.categoria + '.'
+              : 'Registrado ' + res.j.contact_id + ', pero falló el procesamiento.', res.j.categoria ? 'ok' : 'error');
+            form.reset();
+          })
+          .catch(function () { mostrar('No hay conexión con el servidor.', 'error'); })
+          .then(function () { ocupado = false; boton.disabled = false; });
+      });
+    })();`;
 
 // ---------------------------------------------------------------------------
 // Estilos
@@ -297,14 +470,53 @@ const ESTILOS = `
     .paso.ok { color: var(--ok); }
     .paso.falla { color: var(--caliente); }
 
+    /* Formulario de prueba */
+    .formulario { margin-bottom: 24px; }
+    .form-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px; padding: 20px;
+    }
+    .form-grid label { display: flex; flex-direction: column; gap: 6px; font-size: .8rem; color: var(--muted); }
+    .form-grid .ancho { grid-column: 1 / -1; }
+    input, select, textarea {
+      font: inherit; font-size: .9rem; color: var(--texto);
+      background: var(--fondo); border: 1px solid var(--borde); border-radius: 10px;
+      padding: 10px 12px; width: 100%;
+    }
+    textarea { resize: vertical; min-height: 80px; }
+    input::placeholder, textarea::placeholder { color: #55647f; }
+    input:focus, select:focus, textarea:focus {
+      outline: none; border-color: var(--acento); box-shadow: 0 0 0 3px var(--acento-suave);
+    }
+    .acciones { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    button {
+      font: inherit; font-weight: 600; color: #fff; cursor: pointer;
+      background: linear-gradient(135deg, var(--acento), #1d4ed8);
+      border: none; border-radius: 10px; padding: 10px 20px;
+      box-shadow: 0 6px 20px rgba(59, 130, 246, .3);
+      transition: transform .1s ease, opacity .15s ease;
+    }
+    button:hover { transform: translateY(-1px); }
+    button:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+    button:disabled { opacity: .6; cursor: wait; transform: none; }
+    .resultado { margin: 0; font-size: .875rem; }
+    .resultado.ok { color: var(--ok); }
+    .resultado.error { color: #fca5a5; }
+    .resultado.pendiente { color: var(--muted); }
+    tbody tr.nueva { animation: resaltar 2.5s ease; }
+    @keyframes resaltar { from { background: rgba(59, 130, 246, .35); } to { background: transparent; } }
+
     footer { margin-top: 24px; color: var(--muted); font-size: .75rem; text-align: center; }
 
     /* Celular: tarjetas en 2 columnas y cada fila de la tabla como tarjeta */
     @media (max-width: 860px) {
       .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 720px) {
       .contenedor { padding: 16px 12px 32px; }
+      .form-grid { grid-template-columns: 1fr; padding: 16px; }
+      .acciones button { width: 100%; }
       .stat { padding: 16px; }
       .stat-valor { font-size: 2rem; }
       thead { display: none; }
@@ -320,24 +532,22 @@ const ESTILOS = `
       td.vacio::before { content: none; }
     }
     @media (prefers-reduced-motion: reduce) {
-      tbody tr { transition: none; }
+      tbody tr, button { transition: none; }
+      tbody tr.nueva { animation: none; }
     }`;
 
 // ---------------------------------------------------------------------------
 // Página completa
 // ---------------------------------------------------------------------------
 
-function renderizarPanel({ dryRun, usaClaude, tieneTokenGhl }) {
-  const filas = recientes.length
-    ? recientes.map((lead) => filaLead(lead, dryRun)).join('')
-    : '<tr><td colspan="6" class="vacio">Todavía no ha llegado ningún lead.</td></tr>';
+function renderizarPanel(estado) {
+  const f = fragmentos(estado);
 
   return `<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="refresh" content="10">
   <meta name="theme-color" content="#0b1120">
   <title>Lead Assistant</title>
   <style>${ESTILOS}
@@ -356,10 +566,11 @@ function renderizarPanel({ dryRun, usaClaude, tieneTokenGhl }) {
       <span class="en-linea"><span class="punto"></span>En línea</span>
     </header>
 
-    <section class="stats" aria-label="Resumen">${tarjetas()}
+    <section class="stats" id="tarjetas" aria-label="Resumen">${f.tarjetas}
     </section>
 
-    <ul class="chips" aria-label="Estado del servidor">${chipsEstado({ dryRun, usaClaude, tieneTokenGhl })}</ul>
+    <ul class="chips" id="chips" aria-label="Estado del servidor">${f.chips}</ul>
+${formularioPrueba()}
 
     <section class="panel">
       <div class="panel-titulo">
@@ -374,7 +585,7 @@ function renderizarPanel({ dryRun, usaClaude, tieneTokenGhl }) {
               <th>Motivo</th><th>Respuesta sugerida</th><th>GHL</th>
             </tr>
           </thead>
-          <tbody>${filas}
+          <tbody id="filas">${f.filas}
           </tbody>
         </table>
       </div>
@@ -382,6 +593,8 @@ function renderizarPanel({ dryRun, usaClaude, tieneTokenGhl }) {
 
     <footer>Los leads se guardan solo en memoria y se borran al reiniciar el servidor. Email y teléfono enmascarados.</footer>
   </div>
+  <script>${SCRIPT}
+  </script>
 </body>
 </html>`;
 }
@@ -393,7 +606,11 @@ module.exports = {
   leadsRecientes,
   resumen,
   renderizarPanel,
+  fragmentos,
+  crearLeadPrueba,
   escapar,
   reiniciar,
   MAX_LEADS,
+  SERVICIOS,
+  PRESUPUESTOS,
 };

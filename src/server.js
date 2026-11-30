@@ -35,14 +35,23 @@ function salud(req, res) {
   res.json({ ok: true, dry_run: ghl.esDryRun() });
 }
 
-// GET /: panel HTML con el estado y los últimos leads
-function mostrarPanel(req, res) {
-  const html = panel.renderizarPanel({
+// Estado que muestra el panel: solo sí/no, nunca el valor de un token o clave
+function estadoPanel() {
+  return {
     dryRun: ghl.esDryRun(),
     usaClaude: Boolean(process.env.ANTHROPIC_API_KEY),
     tieneTokenGhl: Boolean(process.env.GHL_TOKEN),
-  });
-  res.set('Cache-Control', 'no-store').type('html').send(html);
+  };
+}
+
+// GET /: panel HTML con el estado y los últimos leads
+function mostrarPanel(req, res) {
+  res.set('Cache-Control', 'no-store').type('html').send(panel.renderizarPanel(estadoPanel()));
+}
+
+// GET /panel/datos: partes del panel que cambian (tarjetas, estado y tabla), ya en HTML
+function datosPanel(req, res) {
+  res.set('Cache-Control', 'no-store').json(panel.fragmentos(estadoPanel()));
 }
 
 // Ejecuta un paso de GHL; si falla, registra el error y devuelve false sin lanzar
@@ -88,6 +97,24 @@ function procesarEnSegundoPlano(lead, registro) {
     });
 }
 
+// Flujo común del webhook y del formulario de prueba: registra el lead en el panel
+// (con email y teléfono ya enmascarados) y lanza el procesamiento.
+// Devuelve el registro y una promesa que se cumple cuando termina (nunca falla).
+function aceptarLead(lead) {
+  const { contact_id, first_name, email, phone } = lead;
+  const emailOculto = enmascararEmail(email);
+  const telefonoOculto = enmascararTelefono(phone);
+  console.log(`[webhook] Lead recibido contact_id=${contact_id} email=${emailOculto} tel=${telefonoOculto}`);
+
+  const registro = panel.registrarLead({
+    contact_id,
+    nombre: typeof first_name === 'string' ? first_name : '',
+    email: emailOculto,
+    telefono: telefonoOculto,
+  });
+  return { registro, terminado: procesarEnSegundoPlano(lead, registro) };
+}
+
 // POST /webhook/lead: recibe el lead desde GHL.
 // Si el body es válido responde 200 de inmediato y procesa el lead después,
 // así GHL no corta por tiempo ni reintenta aunque Claude o GHL tarden o fallen.
@@ -98,21 +125,33 @@ function recibirLead(req, res) {
     return res.status(400).json({ ok: false, error });
   }
 
-  const { contact_id, first_name, email, phone } = req.body;
-  const emailOculto = enmascararEmail(email);
-  const telefonoOculto = enmascararTelefono(phone);
-  console.log(`[webhook] Lead recibido contact_id=${contact_id} email=${emailOculto} tel=${telefonoOculto}`);
+  res.status(200).json({ ok: true, recibido: true, contact_id: req.body.contact_id, dry_run: ghl.esDryRun() });
+  aceptarLead(req.body);
+}
 
-  // Al panel solo llegan los datos ya enmascarados
-  const registro = panel.registrarLead({
-    contact_id,
-    nombre: typeof first_name === 'string' ? first_name : '',
-    email: emailOculto,
-    telefono: telefonoOculto,
-  });
+// POST /panel/lead-prueba: lo usa el formulario del panel.
+// Valida los campos, genera un contact_id de prueba y pasa por el mismo flujo del
+// webhook. A diferencia del webhook, espera el resultado para mostrarlo enseguida.
+// (Express 4 no captura errores de funciones async, por eso el try/catch.)
+async function registrarLeadPrueba(req, res) {
+  try {
+    const { lead, error } = panel.crearLeadPrueba(req.body);
+    if (error) return res.status(400).json({ ok: false, error });
 
-  res.status(200).json({ ok: true, recibido: true, contact_id, dry_run: ghl.esDryRun() });
-  procesarEnSegundoPlano(req.body, registro);
+    const { registro, terminado } = aceptarLead(lead);
+    await terminado;
+
+    return res.status(200).json({
+      ok: true,
+      contact_id: lead.contact_id,
+      categoria: registro.categoria || null,
+      estado: registro.estado,
+      fragmentos: panel.fragmentos(estadoPanel()),
+    });
+  } catch (error) {
+    console.error(`[panel] Error registrando lead de prueba: ${error.message}`);
+    return res.status(500).json({ ok: false, error: 'Error interno al registrar el lead.' });
+  }
 }
 
 // Responde 400 si el JSON viene mal formado, en vez de un error 500
@@ -129,6 +168,8 @@ function crearApp() {
   const app = express();
   app.use(express.json({ limit: '100kb' }));
   app.get('/', mostrarPanel);
+  app.get('/panel/datos', datosPanel);
+  app.post('/panel/lead-prueba', registrarLeadPrueba);
   app.get('/salud', salud);
   app.post('/webhook/lead', recibirLead);
   app.use(manejarErrores);

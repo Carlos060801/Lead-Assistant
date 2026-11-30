@@ -26,8 +26,8 @@ Formulario GHL ──> Workflow 1 ──webhook──> Lead Assistant ──> Cl
 
 | Archivo | Responsabilidad |
 |---|---|
-| `src/server.js` | Servidor Express: `GET /`, `GET /salud` y `POST /webhook/lead` |
-| `src/panel.js` | Panel HTML con el estado y los últimos 10 leads (en memoria) |
+| `src/server.js` | Servidor Express: `GET /`, `GET /salud`, `POST /webhook/lead` y las rutas del panel (`GET /panel/datos`, `POST /panel/lead-prueba`) |
+| `src/panel.js` | Panel HTML con el estado, los últimos 10 leads (en memoria) y el formulario de lead de prueba |
 | `src/clasificador.js` | Clasificación con Claude o por reglas |
 | `src/ghl.js` | Etiquetas y notas con la API v2 de GHL (respeta `DRY_RUN`) |
 | `test/` | Pruebas con `node --test` del clasificador y del panel |
@@ -110,12 +110,24 @@ La clasificación se ve en la consola del servidor (el email y el teléfono sale
 
 ### Panel en el navegador
 
-Abre [http://localhost:3000/](http://localhost:3000/) para ver un panel oscuro con tarjetas del total de leads y cuántos hay calientes, tibios y fríos, el estado del servidor (modo DRY_RUN, si hay token de GHL, si se usa Claude o reglas) y los **últimos 10 leads** con su categoría, motivo, respuesta sugerida y si la etiqueta y la nota se agregaron. La página se actualiza sola cada 10 segundos.
+Abre [http://localhost:3000/](http://localhost:3000/) para ver un panel oscuro con tarjetas del total de leads y cuántos hay calientes, tibios y fríos, el estado del servidor (modo DRY_RUN, si hay token de GHL, si se usa Claude o reglas) y los **últimos 10 leads** con su categoría, motivo, respuesta sugerida y si la etiqueta y la nota se agregaron. La tabla y las tarjetas se actualizan solas cada 10 segundos, sin recargar la página.
 
 - Los leads se guardan solo en memoria: al reiniciar el servidor, el panel queda vacío.
 - El email y el teléfono se guardan y se muestran enmascarados; nunca se muestran tokens ni claves.
 
-> Si expones el servidor con ngrok o cloudflared, el panel también queda público para quien tenga la URL. Muestra nombres y datos enmascarados de tus leads: compártela con cuidado.
+#### Registrar lead de prueba
+
+En el mismo panel hay un formulario con nombre, email, teléfono, servicio, presupuesto y mensaje (mismas opciones que el formulario de GHL). Al enviarlo:
+
+1. El servidor valida los campos y genera un `contact_id` de prueba, por ejemplo `TEST_UI_MX2M0ZA26EN6`.
+2. El lead pasa por **el mismo flujo del webhook**: clasificación, etiqueta y nota (simuladas con `DRY_RUN=true`).
+3. La tabla y las tarjetas se actualizan sin recargar la página y la fila nueva se resalta.
+
+Usa solo datos ficticios. El formulario llama a `POST /panel/lead-prueba`, y la página refresca sus datos con `GET /panel/datos`.
+
+> Si expones el servidor con ngrok o cloudflared, el panel también queda público para quien tenga la URL. Muestra nombres y datos enmascarados de tus leads, y cualquiera podría usar el formulario (con `ANTHROPIC_API_KEY`, cada envío es una llamada a Claude con costo). Compártela con cuidado.
+>
+> Con `DRY_RUN=false`, los leads de prueba también intentan escribir en GHL; como su `contact_id` no existe allí, la etiqueta y la nota fallarán (✕) y quedará el error en el log.
 
 ### Pruebas automáticas
 
