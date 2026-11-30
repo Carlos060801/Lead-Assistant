@@ -5,6 +5,7 @@ require('dotenv').config();
 const express = require('express');
 const { clasificarLead } = require('./clasificador');
 const ghl = require('./ghl');
+const panel = require('./panel');
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -32,6 +33,16 @@ function validarLead(body) {
 // GET /salud: comprobación rápida de que el servidor está vivo
 function salud(req, res) {
   res.json({ ok: true, dry_run: ghl.esDryRun() });
+}
+
+// GET /: panel HTML con el estado y los últimos leads
+function mostrarPanel(req, res) {
+  const html = panel.renderizarPanel({
+    dryRun: ghl.esDryRun(),
+    usaClaude: Boolean(process.env.ANTHROPIC_API_KEY),
+    tieneTokenGhl: Boolean(process.env.GHL_TOKEN),
+  });
+  res.set('Cache-Control', 'no-store').type('html').send(html);
 }
 
 // Ejecuta un paso de GHL; si falla, registra el error y devuelve false sin lanzar
@@ -67,10 +78,14 @@ async function procesarLead(lead) {
 
 // Lanza el procesamiento sin esperarlo. Cualquier error queda registrado
 // y nunca se convierte en un rechazo de promesa sin manejar.
-function procesarEnSegundoPlano(lead) {
-  return procesarLead(lead).catch((error) => {
-    console.error(`[webhook] Error procesando ${lead.contact_id}: ${error.message}`);
-  });
+// El resultado se guarda en el panel.
+function procesarEnSegundoPlano(lead, registro) {
+  return procesarLead(lead)
+    .then((resultado) => panel.completarLead(registro, resultado))
+    .catch((error) => {
+      panel.marcarError(registro);
+      console.error(`[webhook] Error procesando ${lead.contact_id}: ${error.message}`);
+    });
 }
 
 // POST /webhook/lead: recibe el lead desde GHL.
@@ -83,14 +98,21 @@ function recibirLead(req, res) {
     return res.status(400).json({ ok: false, error });
   }
 
-  const { contact_id, email, phone } = req.body;
-  console.log(
-    `[webhook] Lead recibido contact_id=${contact_id} ` +
-      `email=${enmascararEmail(email)} tel=${enmascararTelefono(phone)}`
-  );
+  const { contact_id, first_name, email, phone } = req.body;
+  const emailOculto = enmascararEmail(email);
+  const telefonoOculto = enmascararTelefono(phone);
+  console.log(`[webhook] Lead recibido contact_id=${contact_id} email=${emailOculto} tel=${telefonoOculto}`);
+
+  // Al panel solo llegan los datos ya enmascarados
+  const registro = panel.registrarLead({
+    contact_id,
+    nombre: typeof first_name === 'string' ? first_name : '',
+    email: emailOculto,
+    telefono: telefonoOculto,
+  });
 
   res.status(200).json({ ok: true, recibido: true, contact_id, dry_run: ghl.esDryRun() });
-  procesarEnSegundoPlano(req.body);
+  procesarEnSegundoPlano(req.body, registro);
 }
 
 // Responde 400 si el JSON viene mal formado, en vez de un error 500
@@ -106,6 +128,7 @@ function manejarErrores(err, req, res, next) {
 function crearApp() {
   const app = express();
   app.use(express.json({ limit: '100kb' }));
+  app.get('/', mostrarPanel);
   app.get('/salud', salud);
   app.post('/webhook/lead', recibirLead);
   app.use(manejarErrores);

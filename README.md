@@ -26,10 +26,11 @@ Formulario GHL ──> Workflow 1 ──webhook──> Lead Assistant ──> Cl
 
 | Archivo | Responsabilidad |
 |---|---|
-| `src/server.js` | Servidor Express: `GET /salud` y `POST /webhook/lead` |
+| `src/server.js` | Servidor Express: `GET /`, `GET /salud` y `POST /webhook/lead` |
+| `src/panel.js` | Panel HTML con el estado y los últimos 10 leads (en memoria) |
 | `src/clasificador.js` | Clasificación con Claude o por reglas |
 | `src/ghl.js` | Etiquetas y notas con la API v2 de GHL (respeta `DRY_RUN`) |
-| `test/clasificador.test.js` | Pruebas con `node --test` |
+| `test/` | Pruebas con `node --test` del clasificador y del panel |
 | `ejemplos/` | Leads de prueba **ficticios** |
 
 ## Instalación
@@ -102,13 +103,22 @@ La clasificación se ve en la consola del servidor (el email y el teléfono sale
 [webhook] TEST_CONTACT_001 terminado en 3 ms (etiqueta: ok, nota: ok)
 ```
 
+### Panel en el navegador
+
+Abre [http://localhost:3000/](http://localhost:3000/) para ver el estado del servidor (modo DRY_RUN, si hay token de GHL, si se usa Claude o reglas) y los **últimos 10 leads** con su categoría, motivo, respuesta sugerida y si la etiqueta y la nota se agregaron. La página se actualiza sola cada 10 segundos.
+
+- Los leads se guardan solo en memoria: al reiniciar el servidor, el panel queda vacío.
+- El email y el teléfono se guardan y se muestran enmascarados; nunca se muestran tokens ni claves.
+
+> Si expones el servidor con ngrok o cloudflared, el panel también queda público para quien tenga la URL. Muestra nombres y datos enmascarados de tus leads: compártela con cuidado.
+
 ### Pruebas automáticas
 
 ```bash
 npm test
 ```
 
-Prueban el clasificador con los JSON de `ejemplos/`. El modo Claude se prueba contra un servidor local falso, así que no gastan dinero ni necesitan internet.
+Prueban el clasificador con los JSON de `ejemplos/` y el panel (enmascarado, límite de 10, HTML escapado). El modo Claude se prueba contra un servidor local falso, así que no gastan dinero ni necesitan internet.
 
 ## Cómo conectarlo al workflow de GHL
 
