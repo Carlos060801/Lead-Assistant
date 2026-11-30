@@ -105,7 +105,7 @@ La clasificación se ve en la consola del servidor (el email y el teléfono sale
 
 ### Panel en el navegador
 
-Abre [http://localhost:3000/](http://localhost:3000/) para ver el estado del servidor (modo DRY_RUN, si hay token de GHL, si se usa Claude o reglas) y los **últimos 10 leads** con su categoría, motivo, respuesta sugerida y si la etiqueta y la nota se agregaron. La página se actualiza sola cada 10 segundos.
+Abre [http://localhost:3000/](http://localhost:3000/) para ver un panel oscuro con tarjetas del total de leads y cuántos hay calientes, tibios y fríos, el estado del servidor (modo DRY_RUN, si hay token de GHL, si se usa Claude o reglas) y los **últimos 10 leads** con su categoría, motivo, respuesta sugerida y si la etiqueta y la nota se agregaron. La página se actualiza sola cada 10 segundos.
 
 - Los leads se guardan solo en memoria: al reiniciar el servidor, el panel queda vacío.
 - El email y el teléfono se guardan y se muestran enmascarados; nunca se muestran tokens ni claves.

@@ -47,6 +47,13 @@ async function esperarProcesados() {
   throw new Error('Los leads no terminaron de procesarse');
 }
 
+// Devuelve el número que muestra la tarjeta con ese título
+function valorTarjeta(html, titulo) {
+  const m = html.match(new RegExp(`stat-titulo">${titulo}</span>\\s*<span class="stat-valor">(\\d+)<`));
+  assert.ok(m, `no se encontró la tarjeta "${titulo}"`);
+  return Number(m[1]);
+}
+
 async function leerPanel() {
   const respuesta = await fetch(`${base}/`);
   assert.equal(respuesta.status, 200);
@@ -57,11 +64,16 @@ async function leerPanel() {
 describe('GET /', () => {
   test('sin leads muestra el estado del servidor y un aviso', async () => {
     const html = await leerPanel();
-    assert.match(html, /en línea/);
+    assert.match(html, /<h1>Lead Assistant<\/h1>/);
+    assert.match(html, /<svg/, 'el encabezado debe tener un ícono');
+    assert.match(html, /En línea/);
     assert.match(html, /DRY_RUN/);
-    assert.match(html, /Clasificador: <strong>reglas/);
-    assert.match(html, /Token de GHL: <strong>falta/);
+    assert.match(html, /<span>Clasificador<\/span><strong>Reglas/);
+    assert.match(html, /<span>Token de GHL<\/span><strong>Falta/);
     assert.match(html, /Todavía no ha llegado ningún lead/);
+    for (const titulo of ['Leads recibidos', 'Calientes', 'Tibios', 'Fríos']) {
+      assert.equal(valorTarjeta(html, titulo), 0);
+    }
   });
 
   test('muestra categoría, motivo y respuesta sugerida de cada lead', async () => {
@@ -70,11 +82,40 @@ describe('GET /', () => {
     await esperarProcesados();
 
     const html = await leerPanel();
-    assert.match(html, /class="cat caliente">caliente/);
-    assert.match(html, /class="cat frio">frio/);
+    assert.match(html, /class="badge badge-caliente">Caliente/);
+    assert.match(html, /class="badge badge-frio">Frío/);
     assert.match(html, /presupuesto alto/);
     assert.match(html, /¡Hola Laura!/);
-    assert.match(html, /Leads recibidos: <strong>2/);
+    assert.equal(valorTarjeta(html, 'Leads recibidos'), 2);
+  });
+
+  test('las tarjetas cuentan calientes, tibios y fríos', async () => {
+    const tibio = {
+      ...leadFrio,
+      contact_id: 'TEST_CONTACT_003',
+      first_name: 'Ana',
+      presupuesto: '1 a 10 millones',
+      mensaje: 'Quisiera saber cómo trabajan.',
+    };
+    for (const lead of [leadCaliente, leadCaliente, tibio, leadFrio]) await enviarLead(lead);
+    await esperarProcesados();
+
+    const html = await leerPanel();
+    assert.equal(valorTarjeta(html, 'Leads recibidos'), 4);
+    assert.equal(valorTarjeta(html, 'Calientes'), 2);
+    assert.equal(valorTarjeta(html, 'Tibios'), 1);
+    assert.equal(valorTarjeta(html, 'Fríos'), 1);
+    assert.match(html, /50% de los clasificados/);
+    assert.match(html, /class="badge badge-tibio">Tibio/);
+  });
+
+  test('no carga librerías ni archivos externos y se adapta al celular', async () => {
+    const html = await leerPanel();
+    assert.doesNotMatch(html, /<link\b|<script\b|@import|src="http|href="http/i);
+    assert.match(html, /name="viewport"/);
+    assert.match(html, /@media \(max-width: 720px\)/);
+    assert.match(html, /tbody tr:nth-child\(even\)/);
+    assert.match(html, /tbody tr:hover/);
   });
 
   test('enmascara email y teléfono', async () => {
@@ -107,7 +148,9 @@ describe('GET /', () => {
     assert.equal(ids.length, panel.MAX_LEADS);
     assert.equal(ids[0], 'TEST_PANEL_12');
     assert.equal(ids.at(-1), 'TEST_PANEL_03');
-    assert.match(html, /Leads recibidos: <strong>12/);
+    // Las tarjetas cuentan todos los leads, no solo los 10 visibles
+    assert.equal(valorTarjeta(html, 'Leads recibidos'), 12);
+    assert.equal(valorTarjeta(html, 'Fríos'), 12);
   });
 
   test('escapa el HTML que venga en los datos del lead', async () => {
